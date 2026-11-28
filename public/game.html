@@ -68,8 +68,20 @@
         let secretWord = '';
         let gotRole = false;
 
-        // Try to re-join if name saved (helps when navigating between pages)
+        // Try to re-join on connect and whenever a backgrounded mobile browser wakes up
         const savedPlayerName = localStorage.getItem('playerName');
+        function syncPlayerSession() {
+            if (savedPlayerName && socket.connected) {
+                socket.emit('joinGame', savedPlayerName);
+            }
+        }
+        socket.on('connect', syncPlayerSession);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) {
+                if (!socket.connected) socket.connect();
+                syncPlayerSession();
+            }
+        });
         if (savedPlayerName) {
             socket.emit('joinGame', savedPlayerName);
         }
@@ -213,9 +225,19 @@
             document.getElementById('roleScreen').classList.add('hidden');
             document.getElementById('drawingScreen').classList.remove('hidden');
 
+            if (data && data.players) {
+                players = data.players;
+                currentPlayerColor = players[socket.id] ? players[socket.id].color : currentPlayerColor;
+                updatePlayersStatus(players);
+            }
+            if (data && data.round) {
+                document.getElementById('currentRound').textContent = data.round;
+            }
             updateCategoryAndSecretUI(data && data.category, data && data.secretWord);
-
-            redrawAllLines(data.drawing || []);
+            redrawAllLines((data && data.drawing) || []);
+            if (data && data.currentTurn) {
+                updateTurnInfo(data.currentTurn);
+            }
         });
 
         socket.on('roundStarted', (data) => {
@@ -227,6 +249,11 @@
         });
 
         socket.on('turnChanged', (data) => {
+            if (data && data.players) {
+                players = data.players;
+                currentPlayerColor = players[socket.id] ? players[socket.id].color : currentPlayerColor;
+                updatePlayersStatus(players);
+            }
             updateTurnInfo(data.currentTurn);
         });
 
