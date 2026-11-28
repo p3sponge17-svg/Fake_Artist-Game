@@ -674,6 +674,17 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('drawBatch', (points) => {
+    if (!gameState.gameStarted) return;
+    if (socket.id !== gameState.currentTurn) return;
+    if (!Array.isArray(points) || points.length === 0) return;
+    const currentLine = gameState.drawing[gameState.drawing.length - 1];
+    if (currentLine && currentLine.type === 'line') {
+      currentLine.points.push(...points);
+      io.emit('drawBatch', { points, color: gameState.players[socket.id].color, playerId: socket.id });
+    }
+  });
+
   socket.on('drawEnd', () => {
     if (!gameState.gameStarted) return;
     if (socket.id !== gameState.currentTurn) return;
