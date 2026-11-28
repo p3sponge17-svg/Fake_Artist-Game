@@ -31,7 +31,7 @@
         <div id="drawingScreen" class="screen hidden">
             <div class="game-header">
                 <div class="game-info">
-                    <h2>Round: <span id="currentRound">1</span>/2</h2>
+                    <h2>Round: <span id="currentRound">1</span>/<span id="totalRounds">2</span></h2>
                     <p class="category">Category: <strong id="categoryDisplay">Loading...</strong></p>
                     <p id="secretWordInfo" class="secret-word"></p>
                 </div>
@@ -235,6 +235,9 @@
             if (data && data.round) {
                 document.getElementById('currentRound').textContent = data.round;
             }
+            if (data && data.totalRounds) {
+                document.getElementById('totalRounds').textContent = data.totalRounds;
+            }
             updateCategoryAndSecretUI(data && data.category, data && data.secretWord);
             redrawAllLines((data && data.drawing) || []);
             if (data && data.currentTurn) {
@@ -244,6 +247,7 @@
 
         socket.on('roundStarted', (data) => {
             document.getElementById('currentRound').textContent = data.round;
+            if (data.totalRounds) document.getElementById('totalRounds').textContent = data.totalRounds;
             redrawAllLines(data.drawing || []);
             updateTurnInfo(data.currentTurn);
             updatePlayersStatus(data.players);
