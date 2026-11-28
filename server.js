@@ -30,6 +30,8 @@ let gameState = {
   gameStarted: false,
   currentRound: 0,
   totalRounds: 2,
+  turnOrder: [],         // fixed array of player NAMES for deterministic turn order across reconnects
+  turnIndex: 0,          // index into turnOrder for the current round
   currentTurn: null,
   secretWord: null,
   category: null,
@@ -182,6 +184,10 @@ function startNewGame() {
   const playerIds = Object.keys(gameState.players);
   if (playerIds.length === 0) return;
 
+  // Lock in fixed turn order by player name so mobile reconnects never reorder or skip turns
+  gameState.turnOrder = playerIds.map(pid => gameState.players[pid].name);
+  gameState.turnIndex = 0;
+
   const fakeArtistId = playerIds[Math.floor(Math.random() * playerIds.length)];
   gameState.fakeArtist = fakeArtistId;
   gameState.players[fakeArtistId].isFakeArtist = true;
@@ -200,17 +206,6 @@ function startNewGame() {
   // Set initial turn
   gameState.currentTurn = playerIds[0];
 
-  // Send roles
-  Object.keys(gameState.players).forEach(playerId => {
-    const p = gameState.players[playerId];
-    if (p.isFakeArtist) {
-      io.to(playerId).emit('roleAssigned', { role: 'fake', category: gameState.category });
-    } else {
-      io.to(playerId).emit('roleAssigned', { role: 'artist', category: gameState.category, secretWord: gameState.secretWord });
-    }
-    gameState.players[playerId].hasSeenRole = true;
-  });
-
   // Broadcast scores (socket-id keyed) so clients update immediately
   io.emit('scoresUpdated', { scores: buildScoresById(), players: gameState.players });
 
@@ -224,9 +219,19 @@ function startNewGame() {
   });
 }
 
+function getSocketIdForTurnIndex(idx) {
+  if (!gameState.turnOrder || gameState.turnOrder.length === 0) {
+    gameState.turnOrder = Object.values(gameState.players).map(p => p.name);
+  }
+  const targetName = gameState.turnOrder[idx];
+  return getIdByNameInPlayers(targetName) || Object.keys(gameState.players)[idx] || Object.keys(gameState.players)[0];
+}
+
 function startRound() {
   gameState.currentRound++;
-  gameState.currentTurn = Object.keys(gameState.players)[0];
+  gameState.turnIndex = 0;
+  gameState.currentTurn = getSocketIdForTurnIndex(0);
+  console.log(`[SERVER DEBUG] startRound ${gameState.currentRound}/${gameState.totalRounds}, first player=${gameState.turnOrder[0]} (${gameState.currentTurn})`);
   io.emit('roundStarted', {
     round: gameState.currentRound,
     totalRounds: gameState.totalRounds,
@@ -251,31 +256,35 @@ function startDrawingPhase() {
 }
 
 function nextTurn() {
-  const playerIds = Object.keys(gameState.players);
-  const currentIndex = playerIds.indexOf(gameState.currentTurn);
-  const nextIndex = (currentIndex + 1) % playerIds.length;
-  gameState.currentTurn = playerIds[nextIndex];
+  const totalInOrder = gameState.turnOrder.length || Object.keys(gameState.players).length;
+  gameState.turnIndex++;
 
+  if (gameState.turnIndex >= totalInOrder) {
+    // Completed a full round where every player drew once
+    const roundsCompleted = gameState.currentRound >= gameState.totalRounds;
+    if (roundsCompleted) {
+      console.log(`[SERVER DEBUG] All ${gameState.totalRounds} full rounds completed -> starting voting.`);
+      votingCache = {
+        players: JSON.parse(JSON.stringify(gameState.players)),
+        drawing: gameState.drawing.slice()
+      };
+      io.emit('startVoting', {
+        players: votingCache.players,
+        drawing: votingCache.drawing
+      });
+    } else {
+      console.log(`[SERVER DEBUG] Round ${gameState.currentRound} complete -> advancing to Round ${gameState.currentRound + 1}`);
+      setTimeout(() => { startRound(); }, 800);
+    }
+    return;
+  }
+
+  gameState.currentTurn = getSocketIdForTurnIndex(gameState.turnIndex);
+  console.log(`[SERVER DEBUG] nextTurn in Round ${gameState.currentRound}: index ${gameState.turnIndex}/${totalInOrder} -> ${gameState.turnOrder[gameState.turnIndex]} (${gameState.currentTurn})`);
   io.emit('turnChanged', {
     currentTurn: gameState.currentTurn,
     players: gameState.players
   });
-
-  const roundsCompleted = gameState.currentRound >= gameState.totalRounds;
-  const lastPlayer = nextIndex === 0;
-
-  if (lastPlayer && roundsCompleted) {
-    votingCache = {
-      players: JSON.parse(JSON.stringify(gameState.players)),
-      drawing: gameState.drawing.slice()
-    };
-    io.emit('startVoting', {
-      players: votingCache.players,
-      drawing: votingCache.drawing
-    });
-  } else if (lastPlayer && !roundsCompleted) {
-    setTimeout(() => { startRound(); }, 1000);
-  }
 }
 
 /* ---------------- Voting & scoring ---------------- */
@@ -550,6 +559,8 @@ function triggerVictoryOrLobby() {
 function resetGame() {
   gameState.gameStarted = false;
   gameState.currentRound = 0;
+  gameState.turnOrder = [];
+  gameState.turnIndex = 0;
   gameState.currentTurn = null;
   gameState.secretWord = null;
   gameState.category = null;
@@ -630,10 +641,12 @@ io.on('connection', (socket) => {
 
     // If a game is already in progress, sync this reconnecting/navigating client immediately
     if (gameState.gameStarted) {
-      if (outPlayer.isFakeArtist) {
-        socket.emit('roleAssigned', { role: 'fake', category: gameState.category });
-      } else {
-        socket.emit('roleAssigned', { role: 'artist', category: gameState.category, secretWord: gameState.secretWord });
+      if (outPlayer.hasSeenRole || gameState.currentRound > 0) {
+        if (outPlayer.isFakeArtist) {
+          socket.emit('roleAssigned', { role: 'fake', category: gameState.category });
+        } else {
+          socket.emit('roleAssigned', { role: 'artist', category: gameState.category, secretWord: gameState.secretWord });
+        }
       }
       if (gameState.currentRound > 0) {
         socket.emit('startDrawing', {
