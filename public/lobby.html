@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Lobby - Fake Artist</title>
   <link rel="stylesheet" href="styles.css">
   <style>
     body { background:#000; color:#fff; font-family: Arial, Helvetica, sans-serif; }
-    .container { max-width:900px; margin:2rem auto; padding:1rem; }
+    .container { max-width:900px; margin:2rem auto; padding:1rem; background:#141414; color:#fff; }
     .player-list { margin-top:1rem; display:flex; flex-direction:column; gap:0.5rem; }
     .player-item { display:flex; align-items:center; gap:0.75rem; padding:0.6rem; background:#111; border-radius:6px; }
     .ready-indicator { margin-left:auto; font-weight:bold; color:#ffd; }
@@ -19,6 +19,7 @@
     <h1>Lobby</h1>
     <div id="players" class="player-list"></div>
     <button id="startButton">Start Game</button>
+    <div class="version-badge" style="color:#888;">Version 10.0</div>
   </div>
 
 <script src="/socket.io/socket.io.js"></script>

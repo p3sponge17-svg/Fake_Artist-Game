@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>A FAKE ARTIST GOES TO NEW YORK</title>
     <link rel="stylesheet" href="styles.css">
 </head>
@@ -247,62 +247,95 @@
             updatePlayersStatus(players);
         });
 
-        // Drawing events (local)
-        canvas.addEventListener('mousedown', startDrawing);
-        canvas.addEventListener('mousemove', draw);
-        canvas.addEventListener('mouseup', stopDrawing);
-        canvas.addEventListener('mouseout', stopDrawing);
-        canvas.addEventListener('touchstart', handleTouchStart);
-        canvas.addEventListener('touchmove', handleTouchMove);
-        canvas.addEventListener('touchend', stopDrawing);
+        // Unified Pointer Events + logical 800x500 coordinate scaling + stroke batching (v10.0)
+        const LOGICAL_WIDTH = 800;
+        const LOGICAL_HEIGHT = 500;
+        let activePointerId = null;
+        let pendingBatch = [];
+        let batchTimer = null;
+        const BATCH_INTERVAL_MS = 24; // ~40fps network sync without flooding mobile radios
 
-        function handleTouchStart(e) {
-            e.preventDefault();
-            if (!isMyTurn) return;
-            const touch = e.touches[0];
+        function getCanvasCoords(e) {
             const rect = canvas.getBoundingClientRect();
-            const x = touch.clientX - rect.left;
-            const y = touch.clientY - rect.top;
-            startDrawing({ offsetX: x, offsetY: y });
-        }
-        function handleTouchMove(e) {
-            e.preventDefault();
-            if (!isDrawing || !isMyTurn) return;
-            const touch = e.touches[0];
-            const rect = canvas.getBoundingClientRect();
-            const x = touch.clientX - rect.left;
-            const y = touch.clientY - rect.top;
-            draw({ offsetX: x, offsetY: y });
+            const scaleX = LOGICAL_WIDTH / rect.width;
+            const scaleY = LOGICAL_HEIGHT / rect.height;
+            const x = Math.max(0, Math.min(LOGICAL_WIDTH, (e.clientX - rect.left) * scaleX));
+            const y = Math.max(0, Math.min(LOGICAL_HEIGHT, (e.clientY - rect.top) * scaleY));
+            return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
         }
 
-        function startDrawing(e) {
-            if (!isMyTurn) return;
+        function flushDrawBatch() {
+            if (batchTimer) {
+                clearTimeout(batchTimer);
+                batchTimer = null;
+            }
+            if (pendingBatch.length > 0) {
+                socket.emit('drawBatch', pendingBatch);
+                pendingBatch = [];
+            }
+        }
+
+        function queueDrawPoint(pt) {
+            pendingBatch.push(pt);
+            if (!batchTimer) {
+                batchTimer = setTimeout(flushDrawBatch, BATCH_INTERVAL_MS);
+            }
+        }
+
+        canvas.addEventListener('pointerdown', (e) => {
+            if (!isMyTurn || isDrawing) return;
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            e.preventDefault();
+            activePointerId = e.pointerId;
+            try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+            const pt = getCanvasCoords(e);
             isDrawing = true;
-            [lastX, lastY] = [e.offsetX, e.offsetY];
-            socket.emit('drawStart', { x: lastX, y: lastY });
-        }
+            [lastX, lastY] = [pt.x, pt.y];
+            pendingBatch = [];
+            socket.emit('drawStart', pt);
+        });
 
-        function draw(e) {
-            if (!isDrawing || !isMyTurn) return;
+        canvas.addEventListener('pointermove', (e) => {
+            if (!isDrawing || !isMyTurn || e.pointerId !== activePointerId) return;
+            e.preventDefault();
+            const pt = getCanvasCoords(e);
+            // Skip sub-pixel jitter on high-DPI touchscreens
+            if (Math.hypot(pt.x - lastX, pt.y - lastY) < 1.5) return;
+
             ctx.strokeStyle = currentPlayerColor;
             ctx.lineWidth = 4;
             ctx.lineCap = 'round';
             ctx.lineJoin = 'round';
             ctx.beginPath();
             ctx.moveTo(lastX, lastY);
-            ctx.lineTo(e.offsetX, e.offsetY);
+            ctx.lineTo(pt.x, pt.y);
             ctx.stroke();
-            socket.emit('drawMove', { x: e.offsetX, y: e.offsetY });
-            [lastX, lastY] = [e.offsetX, e.offsetY];
-        }
 
-        function stopDrawing() {
+            queueDrawPoint(pt);
+            [lastX, lastY] = [pt.x, pt.y];
+        });
+
+        function finishPointerStroke(e) {
             if (!isDrawing || !isMyTurn) return;
+            if (e && e.pointerId !== undefined && activePointerId !== null && e.pointerId !== activePointerId) return;
+            if (e && activePointerId !== null) {
+                try { canvas.releasePointerCapture(activePointerId); } catch (_) {}
+            }
             isDrawing = false;
+            activePointerId = null;
+            flushDrawBatch();
             socket.emit('drawEnd');
         }
 
+        canvas.addEventListener('pointerup', finishPointerStroke);
+        canvas.addEventListener('pointercancel', finishPointerStroke);
+
+        // Remote stroke rendering (supports both batched v10.0 and legacy single-point events)
+        let remoteLastPt = null;
+
         socket.on('drawStart', (data) => {
+            if (data.playerId === socket.id) return;
+            remoteLastPt = { x: data.x, y: data.y };
             ctx.strokeStyle = data.color;
             ctx.lineWidth = 4;
             ctx.lineCap = 'round';
@@ -312,9 +345,34 @@
         });
 
         socket.on('drawMove', (data) => {
+            if (data.playerId === socket.id) return;
             ctx.strokeStyle = data.color;
-            ctx.lineTo(data.x, data.y);
+            ctx.lineWidth = 4;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            if (remoteLastPt) {
+                ctx.beginPath();
+                ctx.moveTo(remoteLastPt.x, remoteLastPt.y);
+                ctx.lineTo(data.x, data.y);
+                ctx.stroke();
+            }
+            remoteLastPt = { x: data.x, y: data.y };
+        });
+
+        socket.on('drawBatch', (data) => {
+            if (data.playerId === socket.id || !Array.isArray(data.points) || !data.points.length) return;
+            ctx.strokeStyle = data.color;
+            ctx.lineWidth = 4;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            const start = remoteLastPt || data.points[0];
+            ctx.moveTo(start.x, start.y);
+            for (let i = 0; i < data.points.length; i++) {
+                ctx.lineTo(data.points[i].x, data.points[i].y);
+            }
             ctx.stroke();
+            remoteLastPt = data.points[data.points.length - 1];
         });
 
         function updateTurnInfo(turnPlayerId) {

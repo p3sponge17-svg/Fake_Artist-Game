@@ -482,3 +482,195 @@ button:disabled {
 }
 
 /* Voting, Results, and all other game-specific CSS remains unchanged from your original styles. */
+
+/* ==========================================================================
+   v10.0 Mobile (iOS / Android) Touch & Portrait Optimizations
+   Preserves desktop and landscape tablet look & feel untouched.
+   ========================================================================== */
+
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+
+body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Lock browser pull-to-refresh, pinch-zoom, and callout menus on game canvases */
+canvas,
+#whiteboard,
+#voteWhiteboard {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* Responsive canvas container scaling while keeping exact 800x500 logical aspect ratio */
+.whiteboard-container {
+    width: 100%;
+    max-width: 800px;
+    margin-left: auto;
+    margin-right: auto;
+    aspect-ratio: 800 / 500;
+}
+
+#whiteboard {
+    width: 100%;
+    height: 100%;
+}
+
+/* Prevent iOS Safari auto-zoom on form inputs (<16px triggers viewport zoom) */
+input[type="text"],
+input[type="search"],
+select,
+textarea {
+    font-size: 16px !important;
+}
+
+/* Prevent sticky :hover states on touchscreens while keeping hover effects on mouse/trackpad */
+@media (hover: none) {
+    button:hover:not(:disabled),
+    .start-button:hover:not(:disabled),
+    .player-item:hover {
+        transform: none;
+        box-shadow: none;
+    }
+}
+
+/* Touch-friendly tap targets on phones & tablets (pointer: coarse) */
+@media (pointer: coarse) {
+    button,
+    .vote-button,
+    .next-button,
+    .ready-button,
+    .reveal-role-button,
+    .start-button,
+    .btn {
+        min-height: 44px;
+        min-width: 44px;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+    }
+}
+
+/* Portrait phone layout adjustments (does NOT affect desktop or landscape tablet) */
+@media (max-width: 768px) and (orientation: portrait) {
+    .container {
+        margin-top: 8px;
+        margin-bottom: 8px;
+        margin-left: 8px;
+        margin-right: 8px;
+        padding: 14px;
+        border-radius: 12px;
+    }
+
+    h1 {
+        font-size: 1.55em;
+        line-height: 1.2;
+    }
+
+    .subtitle {
+        font-size: 1em;
+    }
+
+    .login-form {
+        margin: 20px 0;
+        padding: 18px 14px;
+    }
+
+    .input-group {
+        flex-direction: column;
+        width: 100%;
+    }
+
+    input[type="text"] {
+        width: 100%;
+        max-width: 100%;
+    }
+
+    .input-group button {
+        width: 100%;
+    }
+
+    .screen {
+        padding: 12px;
+        min-height: auto;
+    }
+
+    .role-title {
+        font-size: 1.65em;
+        margin-bottom: 16px;
+        padding: 14px;
+    }
+
+    .role-card {
+        padding: 16px;
+    }
+
+    .game-header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        padding: 12px;
+        margin-bottom: 12px;
+    }
+
+    .game-info h2 {
+        font-size: 1.15em;
+        margin-bottom: 4px;
+    }
+
+    .category {
+        font-size: 0.95em;
+        margin-bottom: 6px;
+    }
+
+    .secret-word {
+        padding: 8px 10px;
+        font-size: 0.95em;
+    }
+
+    .turn-message {
+        padding: 10px 12px;
+        font-size: 0.95em;
+    }
+
+    .turn-message.your-turn {
+        font-size: 1.15em;
+        padding: 10px 14px;
+        margin-top: 6px;
+        letter-spacing: 0.08em;
+    }
+
+    .whiteboard-container {
+        margin-bottom: 12px;
+        border-width: 2px;
+    }
+
+    .players-display {
+        padding: 12px;
+    }
+
+    .players-status {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .player-status {
+        padding: 8px 10px;
+        font-size: 0.9em;
+    }
+}
+
+.version-badge {
+    text-align: center;
+    font-size: 12px;
+    color: #718096;
+    margin-top: 16px;
+    opacity: 0.85;
+}

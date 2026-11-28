@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
     <title>Voting - A FAKE ARTIST GOES TO NEW YORK</title>
     <link rel="stylesheet" href="styles.css">
     <style>
@@ -90,7 +90,17 @@
           transform: translateY(-3px);
           box-shadow: 0 8px 24px rgba(0,0,0,0.5);
         }
-        .vote-area { margin-top: 18px; }
+        .voting-container { background: #141414; color: #fff; }
+        #drawingWrapper { width: 100%; max-width: 800px; margin: 0 auto; }
+        #voteWhiteboard { width: 100%; height: auto; display: block; border-radius: 8px; border: 2px solid #333; }
+        .vote-area { margin-top: 18px; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+        .vote-button { border: none; border-radius:8px; cursor:pointer; font-weight:bold; min-height: 46px; padding: 0.7em 1.4em; font-size: 16px; }
+        @media (max-width: 768px) and (orientation: portrait) {
+            #voteNowBanner { top: 14px; font-size: 14px; padding: 8px 14px; width: 92%; text-align: center; }
+            #winnerModal .content, #guessModal .content { width: 92%; min-width: unset; padding: 1.25rem; }
+            #victoryCountdownNumber { font-size: 64px; }
+            .vote-button { flex: 1 1 42%; }
+        }
     </style>
 </head>
 <body>
