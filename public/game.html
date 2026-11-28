@@ -104,8 +104,9 @@
             }
         }
 
-        // 1. Prompt for role reveal after game start
+        // 1. Prompt for role reveal after game start (ignore if player already revealed their role)
         socket.on('promptRevealRole', () => {
+            if (gotRole) return;
             document.getElementById('roleScreen').classList.remove('hidden');
             document.getElementById('drawingScreen').classList.add('hidden');
             document.getElementById('revealRoleSection').style.display = '';
@@ -131,6 +132,7 @@
 
             document.getElementById('roleScreen').classList.remove('hidden');
             document.getElementById('drawingScreen').classList.add('hidden');
+            document.getElementById('revealRoleSection').style.display = 'none';
             document.getElementById('roleContentSection').style.display = '';
 
             const roleTitle = document.getElementById('roleTitle');
