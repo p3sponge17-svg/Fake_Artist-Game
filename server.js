@@ -13,7 +13,10 @@ const fs = require('fs');
 
 const app = express();
 const server = http.createServer(app);
-const io = socketIo(server);
+const io = socketIo(server, {
+  pingTimeout: 60000,   // Wait 60s before dropping mobile backgrounded tabs
+  pingInterval: 25000
+});
 const PORT = process.env.PORT || 3000;
 
 app.use(express.static(path.join(__dirname, 'public')));
@@ -52,6 +55,19 @@ const colors = [
   '#FF6B6B', '#4ECDC4', '#FFD93D', '#6A4C93',
   '#00A8E8', '#FFA500', '#7CFC00', '#FF69B4'
 ];
+
+// Grace-period timers for players who briefly disconnect in the lobby (e.g., switching apps on mobile)
+const lobbyDisconnectTimers = new Map(); // normalizedName -> timeoutId
+
+function getNextAvailableColor() {
+  const takenColors = new Set(
+    Object.values(gameState.players)
+      .filter(p => p && p.color)
+      .map(p => p.color.toUpperCase())
+  );
+  const freeColor = colors.find(c => !takenColors.has(c.toUpperCase()));
+  return freeColor || colors[Object.keys(gameState.players).length % colors.length];
+}
 
 /* ---------------- Champion threshold & diagnostics ---------------- */
 
@@ -568,21 +584,33 @@ io.on('connection', (socket) => {
   socket.emit('updatePlayers', Object.values(gameState.players));
   socket.emit('enableStartButton', Object.keys(gameState.players).length >= 3);
 
-  socket.on('joinGame', (playerName) => {
+  socket.on('joinGame', (rawPlayerName) => {
+    const playerName = (rawPlayerName || '').trim();
+    if (!playerName) return;
+    const normName = playerName.toLowerCase();
     console.log(`[SERVER DEBUG] joinGame: playerName=${playerName}, id=${socket.id}`);
-    // reconnect by name?
+
+    // Cancel any pending lobby disconnect timer if this player just refreshed or switched back
+    if (lobbyDisconnectTimers.has(normName)) {
+      clearTimeout(lobbyDisconnectTimers.get(normName));
+      lobbyDisconnectTimers.delete(normName);
+      console.log(`[SERVER DEBUG] Cancelled lobby disconnect timer for ${playerName}`);
+    }
+
+    // Reconnect by case-insensitive name
     let existing = null;
     for (const [pid, p] of Object.entries(gameState.players)) {
-      if (p.name === playerName) { existing = p; break; }
+      if (p && p.name && p.name.trim().toLowerCase() === normName) { existing = p; break; }
     }
 
     if (existing) {
       remapPlayerId(existing.id, socket.id);
       delete gameState.players[existing.id];
       existing.id = socket.id;
+      existing.disconnected = false;
       gameState.players[socket.id] = existing;
     } else {
-      const assignedColor = colors[Object.keys(gameState.players).length % colors.length];
+      const assignedColor = getNextAvailableColor();
       const player = { id: socket.id, name: playerName, color: assignedColor, isFakeArtist:false, ready:false, hasSeenRole:false, lobbyReady:false, disconnected:false };
       gameState.players[socket.id] = player;
     }
@@ -751,17 +779,36 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     if (!gameState.players[socket.id]) return;
-    const pname = gameState.players[socket.id].name;
+    const disconnectedSocketId = socket.id;
+    const pname = gameState.players[disconnectedSocketId].name;
+    const normName = pname ? pname.trim().toLowerCase() : null;
 
     if (!gameState.gameStarted) {
-      console.log(`[SERVER DEBUG] disconnect in lobby: remove ${socket.id}`);
-      delete gameState.players[socket.id];
-      gameState.readyPlayers.delete(socket.id);
-      gameState.lobbyReadies.delete(socket.id);
+      console.log(`[SERVER DEBUG] disconnect in lobby: starting 20s grace period for ${pname} (${disconnectedSocketId})`);
+      gameState.players[disconnectedSocketId].disconnected = true;
       updateAllPlayers();
+
+      if (normName && lobbyDisconnectTimers.has(normName)) {
+        clearTimeout(lobbyDisconnectTimers.get(normName));
+      }
+
+      const timer = setTimeout(() => {
+        if (normName) lobbyDisconnectTimers.delete(normName);
+        const currentPlayer = gameState.players[disconnectedSocketId];
+        // Only remove if they haven't reconnected on a new socket ID and game hasn't started
+        if (currentPlayer && currentPlayer.disconnected && !gameState.gameStarted) {
+          console.log(`[SERVER DEBUG] Grace period expired in lobby: removing ${pname} (${disconnectedSocketId})`);
+          delete gameState.players[disconnectedSocketId];
+          gameState.readyPlayers.delete(disconnectedSocketId);
+          gameState.lobbyReadies.delete(disconnectedSocketId);
+          updateAllPlayers();
+        }
+      }, 20000);
+
+      if (normName) lobbyDisconnectTimers.set(normName, timer);
     } else {
-      console.log(`[SERVER DEBUG] disconnect in game: mark as disconnected ${socket.id}`);
-      gameState.players[socket.id].disconnected = true;
+      console.log(`[SERVER DEBUG] disconnect in game: mark as disconnected ${disconnectedSocketId}`);
+      gameState.players[disconnectedSocketId].disconnected = true;
       updateAllPlayers();
     }
 
