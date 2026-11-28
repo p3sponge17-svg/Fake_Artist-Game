@@ -217,12 +217,11 @@ function startNewGame() {
   // Notify voting clients to redirect if needed
   io.emit('startNewGame');
 
-  // Start drawing
-  io.emit('startDrawing', {
-    currentTurn: gameState.currentTurn,
-    drawing: gameState.drawing
+  // Prompt all clients to navigate to /game and show the Reveal Role screen
+  io.emit('promptRevealRole', {
+    category: gameState.category,
+    players: gameState.players
   });
-  io.emit('turnChanged', { currentTurn: gameState.currentTurn, players: gameState.players });
 }
 
 function startRound() {
@@ -624,6 +623,31 @@ io.on('connection', (socket) => {
     const outPlayer = gameState.players[socket.id];
     socket.emit('playerAssigned', { playerId: outPlayer.id, color: outPlayer.color, playerName: outPlayer.name });
 
+    // If a game is already in progress, sync this reconnecting/navigating client immediately
+    if (gameState.gameStarted) {
+      if (outPlayer.isFakeArtist) {
+        socket.emit('roleAssigned', { role: 'fake', category: gameState.category });
+      } else {
+        socket.emit('roleAssigned', { role: 'artist', category: gameState.category, secretWord: gameState.secretWord });
+      }
+      if (gameState.currentRound > 0) {
+        socket.emit('startDrawing', {
+          currentTurn: gameState.currentTurn,
+          drawing: gameState.drawing,
+          category: gameState.category,
+          secretWord: outPlayer.isFakeArtist ? '' : gameState.secretWord
+        });
+        socket.emit('turnChanged', { currentTurn: gameState.currentTurn, players: gameState.players });
+      } else {
+        socket.emit('promptRevealRole', { category: gameState.category, players: gameState.players });
+        socket.emit('playerReadyUpdate', {
+          playerId: socket.id,
+          readyPlayers: Array.from(gameState.readyPlayers),
+          players: gameState.players
+        });
+      }
+    }
+
     updateAllPlayers();
   });
 
@@ -634,8 +658,9 @@ io.on('connection', (socket) => {
 
     io.emit('lobbyReadyUpdate', { lobbyReadies: Array.from(gameState.lobbyReadies), players: gameState.players });
 
-    if (gameState.lobbyReadies.size === Object.keys(gameState.players).length && Object.keys(gameState.players).length >= 3) {
-      console.log('[SERVER DEBUG] All players in lobby ready, starting new game.');
+    const totalPlayers = Object.keys(gameState.players).length;
+    if (totalPlayers >= 3) {
+      console.log('[SERVER DEBUG] Starting new game from lobbyReady.');
       startNewGame();
       gameState.lobbyReadies.clear();
       for (const pid in gameState.players) gameState.players[pid].lobbyReady = false;
@@ -644,21 +669,15 @@ io.on('connection', (socket) => {
 
   socket.on('startGame', () => {
     if (!gameState.players[socket.id]) return;
-    if (!gameState.players[socket.id].lobbyReady) {
-      gameState.players[socket.id].lobbyReady = true;
-      gameState.lobbyReadies.add(socket.id);
-    }
-    io.emit('lobbyReadyUpdate', { lobbyReadies: Array.from(gameState.lobbyReadies), players: gameState.players });
-
     const totalPlayers = Object.keys(gameState.players).length;
-    if (gameState.lobbyReadies.size === totalPlayers && totalPlayers >= 3) {
-      console.log('[SERVER DEBUG] All players in lobby ready (startGame), starting new game.');
-      startNewGame();
-      gameState.lobbyReadies.clear();
-      for (const pid in gameState.players) gameState.players[pid].lobbyReady = false;
-    } else {
-      console.log(`[SERVER DEBUG] startGame: ${socket.id} ready. ${gameState.lobbyReadies.size}/${totalPlayers} ready.`);
+    if (totalPlayers < 3) {
+      socket.emit('error', 'Need at least 3 players to start.');
+      return;
     }
+    console.log(`[SERVER DEBUG] startGame triggered by ${gameState.players[socket.id].name} with ${totalPlayers} players.`);
+    startNewGame();
+    gameState.lobbyReadies.clear();
+    for (const pid in gameState.players) gameState.players[pid].lobbyReady = false;
   });
 
   socket.on('readyToSeeRole', () => {
@@ -678,8 +697,10 @@ io.on('connection', (socket) => {
 
     io.emit('playerReadyUpdate', { playerId: socket.id, readyPlayers: Array.from(gameState.readyPlayers), players: gameState.players });
 
-    if (gameState.readyPlayers.size === Object.keys(gameState.players).length) {
-      console.log('[SERVER DEBUG] All players ready, starting drawing phase.');
+    const activePlayerIds = Object.keys(gameState.players).filter(pid => !gameState.players[pid].disconnected);
+    const requiredCount = Math.max(activePlayerIds.length, 3);
+    if (gameState.readyPlayers.size >= requiredCount || gameState.readyPlayers.size === Object.keys(gameState.players).length) {
+      console.log('[SERVER DEBUG] All active players ready, starting drawing phase.');
       startDrawingPhase();
     }
   });
