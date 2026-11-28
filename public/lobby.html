@@ -83,15 +83,25 @@
 
   // keep players list updated on join/leave
   socket.on('updatePlayers', (players) => {
-    // Convert to map for renderPlayers
-    const map = Object.fromEntries((players || []).map(p => [p.id, p]));
-    // If we don't have a lobbyReadyUpdate snapshot at this moment, pass empty set
+    const list = players || [];
+    const map = Object.fromEntries(list.map(p => [p.id, p]));
     renderPlayers(map, new Set());
+    const startBtn = document.getElementById('startButton');
+    if (list.length >= 3) {
+      startBtn.disabled = false;
+      startBtn.textContent = 'Start Game';
+    } else {
+      startBtn.disabled = true;
+      startBtn.textContent = `Start Game (Need ${3 - list.length} more)`;
+    }
   });
 
-  // On start, the server will emit startDrawing/roleAssigned; navigate to /game
+  // On start, navigate to /game for the role reveal screen
+  socket.on('promptRevealRole', () => {
+    window.location.href = '/game';
+  });
+
   socket.on('startDrawing', (data) => {
-    // go to drawing page
     window.location.href = '/game';
   });
 
