@@ -647,7 +647,9 @@ io.on('connection', (socket) => {
         });
         socket.emit('turnChanged', { currentTurn: gameState.currentTurn, players: gameState.players });
       } else {
-        socket.emit('promptRevealRole', { category: gameState.category, players: gameState.players });
+        if (!outPlayer.hasSeenRole) {
+          socket.emit('promptRevealRole', { category: gameState.category, players: gameState.players });
+        }
         socket.emit('playerReadyUpdate', {
           playerId: socket.id,
           readyPlayers: Array.from(gameState.readyPlayers),
