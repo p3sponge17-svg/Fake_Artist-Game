@@ -240,9 +240,14 @@ function startRound() {
 function startDrawingPhase() {
   startRound();
   io.emit('startDrawing', {
+    round: gameState.currentRound,
+    totalRounds: gameState.totalRounds,
     currentTurn: gameState.currentTurn,
-    drawing: gameState.drawing
+    players: gameState.players,
+    drawing: gameState.drawing,
+    category: gameState.category
   });
+  io.emit('turnChanged', { currentTurn: gameState.currentTurn, players: gameState.players });
 }
 
 function nextTurn() {
@@ -632,7 +637,10 @@ io.on('connection', (socket) => {
       }
       if (gameState.currentRound > 0) {
         socket.emit('startDrawing', {
+          round: gameState.currentRound,
+          totalRounds: gameState.totalRounds,
           currentTurn: gameState.currentTurn,
+          players: gameState.players,
           drawing: gameState.drawing,
           category: gameState.category,
           secretWord: outPlayer.isFakeArtist ? '' : gameState.secretWord
@@ -695,12 +703,34 @@ io.on('connection', (socket) => {
     gameState.readyPlayers.add(socket.id);
     gameState.players[socket.id].ready = true;
 
+    const allPlayers = Object.values(gameState.players);
+    const readyCount = allPlayers.filter(p => p && p.ready).length;
+    const activeCount = allPlayers.filter(p => p && !p.disconnected).length;
+    const totalCount = allPlayers.length;
+
+    console.log(`[SERVER DEBUG] playerReady from ${gameState.players[socket.id].name}: ${readyCount}/${totalCount} ready (active=${activeCount}, round=${gameState.currentRound})`);
     io.emit('playerReadyUpdate', { playerId: socket.id, readyPlayers: Array.from(gameState.readyPlayers), players: gameState.players });
 
-    const activePlayerIds = Object.keys(gameState.players).filter(pid => !gameState.players[pid].disconnected);
-    const requiredCount = Math.max(activePlayerIds.length, 3);
-    if (gameState.readyPlayers.size >= requiredCount || gameState.readyPlayers.size === Object.keys(gameState.players).length) {
-      console.log('[SERVER DEBUG] All active players ready, starting drawing phase.');
+    // If round already started (e.g. a backgrounded mobile tab woke up and clicked Ready late), sync this socket straight to drawing
+    if (gameState.currentRound > 0) {
+      const p = gameState.players[socket.id];
+      socket.emit('startDrawing', {
+        round: gameState.currentRound,
+        totalRounds: gameState.totalRounds,
+        currentTurn: gameState.currentTurn,
+        players: gameState.players,
+        drawing: gameState.drawing,
+        category: gameState.category,
+        secretWord: p.isFakeArtist ? '' : gameState.secretWord
+      });
+      socket.emit('turnChanged', { currentTurn: gameState.currentTurn, players: gameState.players });
+      return;
+    }
+
+    // Start drawing phase once all connected players (at least 3) or all players are ready
+    const needed = Math.max(activeCount, Math.min(3, totalCount));
+    if (readyCount >= needed || readyCount >= totalCount) {
+      console.log('[SERVER DEBUG] Ready threshold met, starting drawing phase.');
       startDrawingPhase();
     }
   });
@@ -831,6 +861,16 @@ io.on('connection', (socket) => {
       console.log(`[SERVER DEBUG] disconnect in game: mark as disconnected ${disconnectedSocketId}`);
       gameState.players[disconnectedSocketId].disconnected = true;
       updateAllPlayers();
+
+      if (gameState.currentRound === 0) {
+        const allPlayers = Object.values(gameState.players);
+        const readyCount = allPlayers.filter(p => p && p.ready).length;
+        const activeCount = allPlayers.filter(p => p && !p.disconnected).length;
+        if (activeCount >= 3 && readyCount >= activeCount) {
+          console.log('[SERVER DEBUG] Remaining active players all ready after mobile tab backgrounded — starting drawing phase.');
+          startDrawingPhase();
+        }
+      }
     }
 
     // If disconnected player's NAME was required to continue, remove them so they don't block
